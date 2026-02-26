@@ -1,0 +1,96 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "boa-example.fullname" . }}
+  labels:
+    {{- include "boa-example.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "boa-example.name" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        {{- include "boa-example.labels" . | nindent 8 }}
+        app.kubernetes.io/name: {{ include "boa-example.name" . }}
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      serviceAccountName: {{ include "boa-example.fullname" . }}
+      securityContext:
+        fsGroup: {{ .Values.securityContext.fsGroup }}
+        runAsGroup: {{ .Values.securityContext.runAsGroup }}
+        runAsNonRoot: {{ .Values.securityContext.runAsNonRoot }}
+        runAsUser: {{ .Values.securityContext.runAsUser }}
+      {{- if .Values.scheduling.workerOnly }}
+      nodeSelector:
+        {{ .Values.scheduling.workerLabelKey }}: {{ .Values.scheduling.workerLabelValue | quote }}
+      {{- end }}
+      containers:
+        - name: frontend
+          image: {{ printf "%s:%s" .Values.image.repository .Values.image.tag }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - containerPort: {{ .Values.service.targetPort }}
+          env:
+            - name: VERSION
+              value: {{ .Values.app.version | quote }}
+            - name: PORT
+              value: {{ .Values.app.port | quote }}
+            - name: ENABLE_TRACING
+              value: {{ .Values.app.enableTracing | quote }}
+            - name: SCHEME
+              value: {{ .Values.app.scheme | quote }}
+            - name: LOG_LEVEL
+              value: {{ .Values.app.logLevel | quote }}
+            - name: DEFAULT_USERNAME
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "boa-example.fullname" . }}-demo-data-config
+                  key: DEMO_LOGIN_USERNAME
+            - name: DEFAULT_PASSWORD
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "boa-example.fullname" . }}-demo-data-config
+                  key: DEMO_LOGIN_PASSWORD
+          envFrom:
+            - configMapRef:
+                name: {{ include "boa-example.fullname" . }}-environment-config
+            - configMapRef:
+                name: {{ include "boa-example.fullname" . }}-service-api-config
+          livenessProbe:
+            httpGet:
+              path: /ready
+              port: {{ .Values.service.targetPort }}
+            initialDelaySeconds: 60
+            periodSeconds: 15
+            timeoutSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: {{ .Values.service.targetPort }}
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            timeoutSeconds: 10
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            {{- if .Values.jwt.mountPublicKey }}
+            - name: publickey
+              mountPath: /tmp/.ssh
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        {{- if .Values.jwt.mountPublicKey }}
+        - name: publickey
+          secret:
+            secretName: {{ .Values.jwt.secretName }}
+            items:
+              - key: jwtRS256.key.pub
+                path: publickey
+        {{- end }}
